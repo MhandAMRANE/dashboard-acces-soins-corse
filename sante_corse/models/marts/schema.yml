@@ -1,0 +1,78 @@
+version: 2
+
+models:
+  - name: communes
+    description: "Une ligne par commune de Corse : population et position."
+    columns:
+      - name: code_commune
+        description: "Code INSEE de la commune (clé primaire)."
+        data_tests:
+          - unique
+          - not_null
+      - name: dep_code
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['2A', '2B']
+      - name: population
+        data_tests:
+          - not_null
+
+  - name: age_par_commune
+    description: "Habitants et personnes de 65 ans et plus, par commune (somme des carreaux)."
+    columns:
+      - name: code_commune
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('communes')
+                field: code_commune
+
+  - name: professionnels
+    description: "Professionnels de santé, un par lieu d'exercice."
+    columns:
+      - name: id_professionnel
+        data_tests:
+          - unique
+          - not_null
+      - name: code_commune
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('communes')
+                field: code_commune
+
+  - name: etablissements
+    description: "Établissements sanitaires et médico-sociaux."
+    columns:
+      - name: finess
+        data_tests:
+          - unique
+          - not_null
+      - name: famille
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Pharmacie', 'Hôpital', 'Maison / centre de santé', 'EHPAD', 'Laboratoire', 'Autre']
+      - name: code_commune
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('communes')
+                field: code_commune
+
+  - name: demographie
+    description: "Effectifs des professions de santé par département, âge et année (format long)."
+    columns:
+      - name: dep_code
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['2A', '2B']
+      - name: annee
+        data_tests:
+          - not_null

@@ -5,3 +5,4 @@ __pycache__/
 *.duckdb
 sante_corse/target/
 sante_corse/logs/
+logs/
