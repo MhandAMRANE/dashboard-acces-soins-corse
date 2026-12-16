@@ -24,22 +24,27 @@ L'objectif : construire une base de données à partir de données publiques bru
 
 ## Démarche
 
+Le projet suit une architecture **ELT** (Extract, Load, Transform), en deux versions :
+
+- **Version 1 — pandas** (`nettoyage.py`) : un script Python nettoie les 5 fichiers et écrit des CSV propres.
+- **Version 2 — dbt** (`charger_donnees.py` + `sante_corse/`) : les fichiers bruts sont chargés dans une base DuckDB, puis nettoyés en SQL avec dbt, et **testés automatiquement**. Elle produit exactement les mêmes CSV : le dashboard Power BI n'a pas changé.
+
 ```
-Données brutes (Excel / CSV)
-        │
-        ▼  nettoyage automatisé — Python / pandas
-Données propres (CSV)
-        │
-        ▼  import + contrôle des types — Power Query
-Modèle de données — Power BI (schéma en flocon)
-        │
-        ▼  mesures DAX
-Dashboard interactif — Power BI
+Fichiers bruts (Excel / CSV)
+        │  charger_donnees.py — Python : chargement sans modification
+        ▼
+Base DuckDB — couche raw (5 tables brutes)
+        │  dbt run
+        ▼
+staging (5 vues nettoyées)  →  marts (5 tables finales, exportées en CSV)
+        │  dbt test — 19 tests automatiques
+        ▼
+Power BI — modèle de données, mesures DAX, dashboard
 ```
 
-### 1. Nettoyage des données (`nettoyage.py`)
+### 1. Nettoyage des données
 
-Le script corrige automatiquement les problèmes détectés dans les 5 fichiers sources. Il se relance en quelques secondes si les données sont mises à jour.
+Les mêmes corrections sont faites dans les deux versions : en pandas dans `nettoyage.py`, et en SQL dans les modèles `sante_corse/models/staging/`.
 
 | Fichier | Problème | Correction |
 |---|---|---|
@@ -53,7 +58,21 @@ Le script corrige automatiquement les problèmes détectés dans les 5 fichiers 
 | Établissements | ~80 catégories, illisibles dans un graphique | Regroupées en 6 familles |
 | Tous | Coordonnées GPS dans une seule colonne texte | Séparées en `latitude` / `longitude` |
 
-### 2. Modèle de données
+### 2. Pipeline dbt (version 2)
+
+| Couche | Contenu | Matérialisation |
+|---|---|---|
+| `raw` | Les 5 fichiers bruts, chargés tels quels par `charger_donnees.py` | tables DuckDB |
+| `staging` | Un modèle SQL par source : types, codes, coordonnées, corrections | vues |
+| `marts` | Les 5 tables finales lues par Power BI (`communes`, `age_par_commune`, `professionnels`, `etablissements`, `demographie`) | fichiers CSV (`external`) |
+
+**19 tests dbt** vérifient les données à chaque exécution :
+- clés uniques et non vides (`unique`, `not_null`) ;
+- valeurs autorisées (`dep_code` = 2A / 2B, 6 familles d'établissements) ;
+- relations valides : chaque `code_commune` existe dans `communes` (`relationships`) ;
+- une règle métier : dans chaque commune, les 65 ans et plus ne dépassent pas la population.
+
+### 3. Modèle de données
 
 ![Modèle de données](images/modele.png)
 
@@ -61,9 +80,9 @@ Le script corrige automatiquement les problèmes détectés dans les 5 fichiers 
 - **`departements`** (2 lignes) relie la démographie médicale, disponible seulement par département. Elle évite une relation « plusieurs à plusieurs ».
 - Les filtres vont dans un seul sens (du côté « 1 » vers le côté « plusieurs ») : un clic sur une commune n'affiche jamais les chiffres d'un département comme s'ils étaient ceux de la commune.
 
-Le dictionnaire de données complet est dans [`docs/base_donnees.pdf`](docs/base_donnees.pdf).
+Le dictionnaire de données complet est dans [`docs/base_donnees.pdf`](docs/base_donnees.pdf), et la présentation du projet dans [`docs/presentation.pdf`](docs/presentation.pdf).
 
-### 3. Mesures DAX
+### 4. Mesures DAX
 
 ```dax
 Generalistes =
@@ -86,7 +105,7 @@ CALCULATE(
 
 Une colonne calculée `Acces generaliste` classe chaque commune en « Avec généraliste » / « Sans généraliste » ; elle sert à colorer la carte et le graphique de comparaison.
 
-### 4. Dashboard
+### 5. Dashboard
 
 | Graphique | Ce qu'il prouve |
 |---|---|
@@ -110,23 +129,45 @@ Une colonne calculée `Acces generaliste` classe chaque commune en « Avec gén�
 
 ## Outils
 
-- **Python 3** — pandas, openpyxl (nettoyage)
+- **Python 3** — pandas, openpyxl (chargement et nettoyage)
+- **DuckDB** — base de données analytique, en un seul fichier
+- **dbt** (dbt-duckdb) — transformations SQL, tests, documentation
 - **Power BI Desktop** — Power Query, modélisation, DAX, visualisation
-- **VS Code** — édition du code
-- **LaTeX** — documentation de la base
+- **Git / GitHub**, **VS Code**, **LaTeX** (documentation de la base)
 
-## Lancer le nettoyage
+## Structure du dépôt
 
-Les données sources ne sont pas publiées dans ce dépôt (données fournies dans le cadre du cours ; le fichier des professionnels contient des données nominatives).
+```
+├── charger_donnees.py          # version 2 : chargement des fichiers bruts dans DuckDB
+├── sante_corse/                # version 2 : projet dbt
+│   ├── models/staging/         #   nettoyage, une vue par source
+│   ├── models/marts/           #   tables finales + tests (schema.yml)
+│   └── tests/                  #   test métier personnalisé
+├── nettoyage.py                # version 1 : nettoyage en pandas
+├── dashboard_acces_soins.pbix  # le dashboard Power BI
+├── docs/                       # présentation et description de la base (PDF)
+└── images/                     # captures du dashboard
+```
+
+## Lancer le projet
+
+Les données sources ne sont pas publiées dans ce dépôt (données fournies dans le cadre du cours ; le fichier des professionnels contient des données nominatives). Placer les 5 fichiers sources dans `data/raw/`, puis :
 
 ```bash
 pip install -r requirements.txt
-# placer les fichiers sources dans data/raw/
+
+# Version 2 (dbt)
+python charger_donnees.py      # charge les fichiers bruts dans data/sante_corse.duckdb
+cd sante_corse
+dbt build                      # construit staging + marts et lance les 19 tests
+
+# ou Version 1 (pandas)
 python nettoyage.py
-# les fichiers propres sont créés dans data/clean/
 ```
 
-Puis ouvrir `dashboard_acces_soins.pbix` dans Power BI Desktop et cliquer sur **Actualiser**.
+Les fichiers propres sont écrits dans `data/clean/`. Ouvrir ensuite `dashboard_acces_soins.pbix` dans Power BI Desktop et cliquer sur **Actualiser**.
+
+> dbt lit sa connexion dans `~/.dbt/profiles.yml` : profil `sante_corse`, `type: duckdb`, `path: ../data/sante_corse.duckdb`.
 
 ---
 
